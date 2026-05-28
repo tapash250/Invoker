@@ -33,7 +33,7 @@ interface AuthenticatedSocket extends Socket {
 })
 export class SyncGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
-  server: Server;
+  server!: Server;
 
   private readonly logger = new Logger(SyncGateway.name);
   private readonly clientRooms = new Map<string, string[]>();

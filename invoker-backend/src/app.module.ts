@@ -26,13 +26,13 @@ import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
     }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: (config: import('@nestjs/config').ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET'),
+      useFactory: (configService: any) => ({
+        secret: configService.get('JWT_SECRET'),
         signOptions: {
-          expiresIn: config.get<string>('JWT_EXPIRES_IN', '24h'),
+          expiresIn: configService.get('JWT_EXPIRES_IN', '24h'),
         },
       }),
-      inject: [import('@nestjs/config').ConfigService],
+      inject: ['ConfigService'],
     }),
     PrismaModule,
     TenantModule,

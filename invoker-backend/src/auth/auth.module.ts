@@ -9,13 +9,13 @@ import { AuthController } from './auth.controller';
     ConfigModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET'),
+      useFactory: (configService: any) => ({
+        secret: configService.get('JWT_SECRET'),
         signOptions: {
-          expiresIn: config.get<string>('JWT_EXPIRES_IN', '24h'),
+          expiresIn: configService.get('JWT_EXPIRES_IN', '24h'),
         },
       }),
-      inject: [ConfigService],
+      inject: ['ConfigService'],
     }),
   ],
   providers: [AuthService],
