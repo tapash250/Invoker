@@ -1,0 +1,372 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Prisma 7 compatibility: directUrl for migrations
+// The url is read from DATABASE_URL environment variable
+
+// ==================== TENANT CORE ====================
+
+model Company {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  logoUrl     String?
+  address     String?
+  phone       String?
+  email       String?
+  taxId       String?
+  currency    String   @default("USD")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  branches    Branch[]
+  users       User[]
+  invoices    Invoice[]
+  reports     Report[]
+  certificates Certificate[]
+  payments    Payment[]
+  auditLogs   AuditLog[]
+
+  @@map("companies")
+}
+
+model Branch {
+  id          String   @id @default(cuid())
+  companyId   String
+  name        String
+  address     String?
+  phone       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  users       User[]
+  invoices    Invoice[]
+  reports     Report[]
+  certificates Certificate[]
+  payments    Payment[]
+  auditLogs   AuditLog[]
+
+  @@index([companyId])
+  @@map("branches")
+}
+
+// ==================== IDENTITY & RBAC ====================
+
+model User {
+  id            String   @id @default(cuid())
+  companyId     String
+  branchId      String?
+  email         String
+  passwordHash  String
+  firstName     String
+  lastName      String
+  avatarUrl     String?
+  isActive      Boolean  @default(true)
+  lastLoginAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  roles         UserRole[]
+  auditLogs     AuditLog[]
+  createdInvoices Invoice[] @relation("InvoiceCreator")
+  createdReports Report[] @relation("ReportCreator")
+  createdCertificates Certificate[] @relation("CertificateCreator")
+  createdPayments Payment[] @relation("PaymentCreator")
+
+  @@unique([companyId, email])
+  @@index([companyId])
+  @@index([branchId])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@unique([name])
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  feature     String   // e.g., 'invoice', 'report', 'certificate', 'payment'
+  action      String   // e.g., 'create', 'read', 'update', 'delete', 'list', 'export', 'approve'
+  description String?
+  createdAt   DateTime @default(now())
+
+  roles       RolePermission[]
+
+  @@unique([feature, action])
+  @@map("permissions")
+}
+
+model UserRole {
+  id        String   @id @default(cuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String   @id @default(cuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+// ==================== DOCUMENTS ====================
+
+enum DocumentStatus {
+  DRAFT
+  GENERATED
+  PENDING
+  PAID
+  DUE
+  CANCELLED
+  OVERDUE
+}
+
+model Invoice {
+  id              String         @id @default(cuid())
+  companyId       String
+  branchId        String?
+  invoiceNumber   String
+  customerName    String
+  customerEmail   String?
+  customerPhone   String?
+  customerAddress String?
+  issueDate       DateTime       @default(now())
+  dueDate         DateTime
+  subtotal        Decimal        @db.Decimal(12, 2)
+  taxRate         Decimal        @default(0) @db.Decimal(5, 2)
+  taxAmount       Decimal        @db.Decimal(12, 2)
+  discountAmount  Decimal        @default(0) @db.Decimal(12, 2)
+  totalAmount     Decimal        @db.Decimal(12, 2)
+  amountPaid      Decimal        @default(0) @db.Decimal(12, 2)
+  amountDue       Decimal        @db.Decimal(12, 2)
+  status          DocumentStatus @default(DRAFT)
+  notes           String?
+  terms           String?
+  footerText      String?
+  logoUrl         String?
+  pdfUrl          String?
+  syncStatus      String         @default("synced") // synced, pending, conflict
+  localId         String?        // for offline-first sync
+  createdById     String
+  updatedById     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch          Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy       User           @relation("InvoiceCreator", fields: [createdById], references: [id])
+  items           InvoiceItem[]
+  payments        Payment[]
+
+  @@unique([companyId, invoiceNumber])
+  @@index([companyId])
+  @@index([branchId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  description String
+  quantity    Decimal @db.Decimal(10, 2)
+  unitPrice   Decimal @db.Decimal(12, 2)
+  totalPrice  Decimal @db.Decimal(12, 2)
+  sortOrder   Int     @default(0)
+
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model Report {
+  id          String   @id @default(cuid())
+  companyId   String
+  branchId    String?
+  title       String
+  reportType  String   // e.g., 'sales', 'financial', 'inventory', 'custom'
+  periodStart DateTime
+  periodEnd   DateTime
+  summary     String?  @db.Text
+  dataJson    String?  @db.Text
+  status      DocumentStatus @default(DRAFT)
+  pdfUrl      String?
+  syncStatus  String   @default("synced")
+  localId     String?
+  createdById String
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy   User     @relation("ReportCreator", fields: [createdById], references: [id])
+
+  @@index([companyId])
+  @@index([branchId])
+  @@index([reportType])
+  @@index([createdAt])
+  @@map("reports")
+}
+
+model Certificate {
+  id              String   @id @default(cuid())
+  companyId       String
+  branchId        String?
+  certificateNumber String
+  recipientName   String
+  recipientEmail  String?
+  recipientPhone  String?
+  certificateType String   // e.g., 'medical', 'achievement', 'completion'
+  issueDate       DateTime @default(now())
+  expiryDate      DateTime?
+  bodyContent     String   @db.Text
+  doctorName      String?
+  doctorLicense   String?
+  digitalSignatureUrl String?
+  status          DocumentStatus @default(DRAFT)
+  pdfUrl          String?
+  syncStatus      String   @default("synced")
+  localId         String?
+  createdById     String
+  updatedById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch          Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy       User     @relation("CertificateCreator", fields: [createdById], references: [id])
+
+  @@unique([companyId, certificateNumber])
+  @@index([companyId])
+  @@index([branchId])
+  @@index([status])
+  @@map("certificates")
+}
+
+// ==================== PAYMENTS ====================
+
+enum PaymentMethod {
+  CASH
+  BKASH
+  NAGAD
+  CARD
+  BANK_TRANSFER
+  CHEQUE
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+model Payment {
+  id              String         @id @default(cuid())
+  companyId       String
+  branchId        String?
+  invoiceId       String?
+  amount          Decimal        @db.Decimal(12, 2)
+  method          PaymentMethod
+  status          PaymentStatus  @default(PENDING)
+  transactionId   String?
+  referenceNumber String?
+  paidAt          DateTime?
+  notes           String?
+  // Method-specific fields
+  receivedAmount  Decimal?       @db.Decimal(12, 2) // for cash: change calculation
+  changeAmount    Decimal?       @db.Decimal(12, 2)
+  cardLastFour    String?        // for cards
+  cardType        String?        // visa, mastercard, etc.
+  mobileNumber    String?        // for bKash/Nagad
+  authorizationCode String?      // for digital wallets
+  syncStatus      String         @default("synced")
+  localId         String?
+  createdById     String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch          Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  invoice         Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy       User           @relation("PaymentCreator", fields: [createdById], references: [id])
+
+  @@index([companyId])
+  @@index([branchId])
+  @@index([invoiceId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("payments")
+}
+
+// ==================== AUDIT LOGS ====================
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  companyId   String
+  branchId    String?
+  userId      String?
+  action      String   // e.g., 'INVOICE_CREATED', 'PAYMENT_RECEIVED', 'USER_LOGIN'
+  entityType  String   // e.g., 'invoice', 'payment', 'user'
+  entityId    String?
+  oldValue    String?  @db.Text
+  newValue    String?  @db.Text
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([branchId])
+  @@index([userId])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
